@@ -166,12 +166,51 @@ func authAccountFileID(path string, account, auth map[string]any) string {
 // RegisterAuthUpload writes an uploaded auth JSON to the project auths/ dir and
 // registers it into the pool + DB.
 func (o *Runtime) RegisterAuthUpload(data []byte) (map[string]any, *apiError) {
+	docs, err := normalizeAuthUploads(data)
+	if err != nil {
+		return nil, errBody(400, err.Error(), "invalid_request_error")
+	}
+	if len(docs) != 1 {
+		return nil, errBody(400, "该入口一次只能登记一个账号", "invalid_request_error")
+	}
 	o.AccountMu.Lock()
 	defer o.AccountMu.Unlock()
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, errBody(400, "auth 文件不是合法 JSON", "invalid_request_error")
+	return o.registerAuthUploadLocked(docs[0])
+}
+
+func (o *Runtime) RegisterAuthUploads(data []byte) (map[string]any, *apiError) {
+	docs, err := normalizeAuthUploads(data)
+	if err != nil {
+		return nil, errBody(400, err.Error(), "invalid_request_error")
 	}
+	o.AccountMu.Lock()
+	defer o.AccountMu.Unlock()
+	if len(docs) == 1 {
+		return o.registerAuthUploadLocked(docs[0])
+	}
+	results := make([]map[string]any, 0, len(docs))
+	imported, failed := 0, 0
+	for index, raw := range docs {
+		item := map[string]any{"index": index + 1}
+		registered, uploadErr := o.registerAuthUploadLocked(raw)
+		if uploadErr != nil {
+			failed++
+			item["ok"] = false
+			item["error"] = uploadErrorMessage(uploadErr)
+			item["status"] = uploadErr.Status
+		} else {
+			imported++
+			item["ok"] = true
+			for key, value := range registered {
+				item[key] = value
+			}
+		}
+		results = append(results, item)
+	}
+	return map[string]any{"imported": imported, "failed": failed, "results": results}, nil
+}
+
+func (o *Runtime) registerAuthUploadLocked(raw map[string]any) (map[string]any, *apiError) {
 	account, _ := raw["account"].(map[string]any)
 	uid := ""
 	if account != nil {
@@ -202,8 +241,12 @@ func (o *Runtime) RegisterAuthUpload(data []byte) (map[string]any, *apiError) {
 	if err := os.MkdirAll(o.ProjectAuths, 0o755); err != nil {
 		return nil, errBody(500, "无法创建 auths 目录", "server_error")
 	}
+	normalized, err := json.Marshal(raw)
+	if err != nil {
+		return nil, errBody(400, "auth 文件格式无效", "invalid_request_error")
+	}
 	path := o.AuthPath(uid)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := os.WriteFile(path, normalized, 0o600); err != nil {
 		return nil, errBody(500, "写入 auth 文件失败", "server_error")
 	}
 	mgr := credentials.NewManager(path)
@@ -216,6 +259,18 @@ func (o *Runtime) RegisterAuthUpload(data []byte) (map[string]any, *apiError) {
 	added := o.Pool.AddAccount(uid, mgr)
 	o.SetManager(uid, mgr)
 	return map[string]any{"uid": uid, "added": added}, nil
+}
+
+func uploadErrorMessage(uploadErr *apiError) string {
+	if uploadErr == nil {
+		return "导入失败"
+	}
+	if detail, ok := uploadErr.Body["error"].(map[string]any); ok {
+		if message, ok := detail["message"].(string); ok && message != "" {
+			return message
+		}
+	}
+	return "导入失败"
 }
 
 func HiddenAccountKey(uid string) string {

@@ -268,7 +268,11 @@ export const api = {
   uploadAuth: (file: File) => {
     const form = new FormData()
     form.append('file', file)
-    return http.post<unknown, { ok: boolean; account: AccountInfo; models_verified?: boolean; message?: string }>('/admin/accounts/upload', form, {
+    return http.post<unknown, {
+      ok: boolean; uid?: string; added?: boolean; models_verified?: boolean; message?: string;
+      imported?: number; failed?: number; error?: string; index?: number; status?: number;
+      results?: { index?: number; ok?: boolean; uid?: string; added?: boolean; models_verified?: boolean; message?: string; error?: string; status?: number }[];
+    }>('/admin/accounts/upload', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
   },

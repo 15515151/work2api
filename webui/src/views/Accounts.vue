@@ -811,8 +811,25 @@ async function onUpload(e: Event) {
   if (!file) return
   try {
     const result = await api.uploadAuth(file)
-    if (result.models_verified === false) toast.info(result.message || '账号已保存，请刷新模型目录')
-    else toast.success('已上传账号凭据')
+    const items = result.results?.length ? result.results : [result]
+    const succeeded = items.filter(item => item.ok !== false)
+    const failed = items.filter(item => item.ok === false)
+    if (!succeeded.length) {
+      const detail = failed.map(item => `第 ${item.index ?? '?'} 个：${item.error || '导入失败'}`).join('；')
+      toast.error(detail || '导入失败')
+      return
+    }
+    if (failed.length) {
+      toast.info(`已导入 ${succeeded.length} 个账号，${failed.length} 个失败：${failed.map(item => item.error || `第 ${item.index ?? '?'} 个`).join('；')}`)
+    } else if (succeeded.length > 1) {
+      const pending = succeeded.filter(item => item.models_verified === false).length
+      if (pending) toast.info(`已导入 ${succeeded.length} 个账号，${pending} 个模型目录待刷新`)
+      else toast.success(`已导入 ${succeeded.length} 个账号`)
+    } else if (succeeded[0].models_verified === false) {
+      toast.info(succeeded[0].message || '账号已保存，请刷新模型目录')
+    } else {
+      toast.success('已上传账号凭据')
+    }
     addOpen.value = false
     await load()
   } finally {
@@ -1158,7 +1175,7 @@ async function saveConfig() {
           @click="uploadEl?.click()"
         >
           <WIcon name="upload" :size="24" />
-          <span class="text-small">点击选择 auth 凭据文件（.json）</span>
+          <span class="text-small">点击选择 WorkBuddy 凭据文件（.json，支持多账号）</span>
         </button>
       </template>
 

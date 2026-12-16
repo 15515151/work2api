@@ -344,9 +344,19 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, aerr := s.o.registerAuthUpload(data)
+	res, aerr := s.o.registerAuthUploads(data)
 	if aerr != nil {
 		writeAPIErr(w, aerr)
+		return
+	}
+	if results, ok := res["results"].([]map[string]any); ok {
+		for _, item := range results {
+			if imported, _ := item["ok"].(bool); imported {
+				s.verifyAddedAccount(r.Context(), "workbuddy", item, item)
+			}
+		}
+		res["ok"] = res["failed"] == 0
+		writeJSON(w, 200, res)
 		return
 	}
 	res["ok"] = true
